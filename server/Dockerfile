@@ -1,4 +1,4 @@
-FROM rust:1.92-slim AS builder
+FROM rust:1-slim AS builder
 
 WORKDIR /app
 COPY . .
@@ -9,6 +9,6 @@ FROM debian:bookworm-slim AS runtime
 
 WORKDIR /app
 
-COPY --from=builder /app/target/release/server .
+COPY --from=builder /app/target/release/wca-odds-server .
 
 CMD ["./wca-odds-server"]
