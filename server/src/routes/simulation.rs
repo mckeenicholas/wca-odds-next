@@ -3,22 +3,22 @@ use sqlx::PgPool;
 
 use crate::utils::{
     competitor::{CompetitorContext, validate_request_constraints},
-    http::AppError,
+    http::{AppError, AppJson},
     simulation,
     types::SimulationRequest,
-    wca::EventType,
 };
 
 const SIMULATION_COUNT: u32 = 100_000;
 
 pub async fn simulation_handler(
     State(pool): State<PgPool>,
-    Json(payload): Json<SimulationRequest>,
+    AppJson(payload): AppJson<SimulationRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     validate_request_constraints(
-        payload.competitor_ids.len(),
+        &payload.competitor_ids,
         payload.start_date,
         payload.end_date,
+        payload.half_life,
     )?;
 
     let ctx = CompetitorContext::load(
@@ -32,7 +32,7 @@ pub async fn simulation_handler(
     .await?;
 
     let ctx = match payload.entered_times {
-        Some(entries) => ctx.with_manual_entries(entries),
+        Some(entries) => ctx.with_manual_entries(entries)?,
         None => ctx,
     };
 
@@ -48,7 +48,7 @@ pub async fn simulation_handler(
             true,
         );
 
-        simulation::format_results(competitors, results, matches!(event_type, EventType::Fmc))
+        simulation::format_results(competitors, results, event_type.is_fmc())
     })
     .await
     .map_err(|e| AppError::Internal(e.to_string()))?;

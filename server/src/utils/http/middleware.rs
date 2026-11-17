@@ -14,6 +14,8 @@ use http_body_util::BodyExt;
 use moka::future::Cache;
 use tower_governor::{GovernorError, key_extractor::KeyExtractor};
 
+use super::AppError;
+
 /// IP extractor that handles proxied requests (Cloudflare, Nginx).
 #[derive(Clone, Copy)]
 pub struct ForwardedIpExtractor;
@@ -63,7 +65,7 @@ pub async fn caching_middleware(
     State(cache): State<ResponseCache>,
     req: Request<Body>,
     next: Next,
-) -> Result<Response, StatusCode> {
+) -> Result<Response, AppError> {
     if req.uri().path() == "/api/health" {
         return Ok(next.run(req).await);
     }
@@ -75,13 +77,11 @@ pub async fn caching_middleware(
 
     let (parts, body) = req.into_parts();
 
-    let bytes = match body.collect().await {
-        Ok(collected) => collected.to_bytes(),
-        Err(e) => {
-            eprintln!("Error in caching middleware: {e}");
-            return Err(StatusCode::INTERNAL_SERVER_ERROR);
-        }
-    };
+    let bytes = body
+        .collect()
+        .await
+        .map_err(|e| AppError::Internal(format!("Failed to read request body: {e}")))?
+        .to_bytes();
 
     bytes.hash(&mut hasher);
     let key = hasher.finish();
@@ -101,13 +101,11 @@ pub async fn caching_middleware(
     if res.status() == StatusCode::OK {
         let (parts, body) = res.into_parts();
 
-        let bytes = match body.collect().await {
-            Ok(collected) => collected.to_bytes(),
-            Err(e) => {
-                eprintln!("Error in caching middleware: {e}");
-                return Err(StatusCode::INTERNAL_SERVER_ERROR);
-            }
-        };
+        let bytes = body
+            .collect()
+            .await
+            .map_err(|e| AppError::Internal(format!("Failed to read response body: {e}")))?
+            .to_bytes();
 
         cache.insert(key, bytes.clone()).await;
 

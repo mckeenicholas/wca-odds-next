@@ -4,10 +4,8 @@ use sqlx::PgPool;
 
 use crate::utils::{
     competitor::validate_date_range,
-    database::{
-        CountryFilter, {self},
-    },
-    http::AppError,
+    database::{self, CountryFilter},
+    http::{AppError, AppJson},
     types::{RankingHistoryRequest, RankingRequest},
     wca::{EventType, clean_and_validate_wca_id},
 };
@@ -15,6 +13,18 @@ use crate::utils::{
 const MAX_WINDOW_DAYS: i64 = 31 * 12 * 5; // ~5 years
 const PAGE_SIZE: i32 = 32;
 const MAX_ITEMS: i32 = 512;
+
+/// Validate a ranking event ID, allowing the aggregate pseudo-events.
+fn parse_ranking_event(event_id: &str) -> Result<&str, AppError> {
+    match event_id {
+        "all" | "kinch" | "kinch_strict" => Ok(event_id),
+        other => {
+            EventType::from_id(other)
+                .ok_or_else(|| AppError::BadRequest(format!("Invalid event: \"{other}\"")))?;
+            Ok(other)
+        }
+    }
+}
 
 #[derive(Serialize)]
 pub struct ValueDelta<T> {
@@ -41,16 +51,9 @@ pub struct RankingSnapshotResponse {
 
 pub async fn rankings_handler(
     State(pool): State<PgPool>,
-    Json(payload): Json<RankingRequest>,
+    AppJson(payload): AppJson<RankingRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    let db_event_id = match payload.event_id.as_str() {
-        "all" | "kinch" | "kinch_strict" => payload.event_id.as_str(),
-        other => {
-            EventType::from_id(other)
-                .ok_or_else(|| AppError::BadRequest(format!("Invalid event: \"{other}\"")))?;
-            other
-        }
-    };
+    let db_event_id = parse_ranking_event(&payload.event_id)?;
 
     let offset = payload.offset.unwrap_or(0).max(0);
     if offset >= MAX_ITEMS {
@@ -117,7 +120,7 @@ pub async fn rankings_handler(
 
 pub async fn competitor_rankings_history_handler(
     State(pool): State<PgPool>,
-    Json(payload): Json<RankingHistoryRequest>,
+    AppJson(payload): AppJson<RankingHistoryRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     validate_date_range(
         payload.start_date,
@@ -126,14 +129,7 @@ pub async fn competitor_rankings_history_handler(
         Some(MAX_WINDOW_DAYS),
     )?;
 
-    let db_event_id = match payload.event_id.as_str() {
-        "all" | "kinch" | "kinch_strict" => payload.event_id.as_str(),
-        other => {
-            EventType::from_id(other)
-                .ok_or_else(|| AppError::BadRequest(format!("Invalid event: \"{other}\"")))?;
-            other
-        }
-    };
+    let db_event_id = parse_ranking_event(&payload.event_id)?;
 
     let competitor_id = clean_and_validate_wca_id(&payload.competitor_id).ok_or_else(|| {
         AppError::BadRequest(format!("Invalid WCA ID \"{}\"", payload.competitor_id))
@@ -149,4 +145,21 @@ pub async fn competitor_rankings_history_handler(
     .await?;
 
     Ok(Json(rows).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_ranking_event() {
+        assert_eq!(parse_ranking_event("333").unwrap(), "333");
+        assert_eq!(parse_ranking_event("all").unwrap(), "all");
+        assert_eq!(parse_ranking_event("kinch").unwrap(), "kinch");
+        assert_eq!(parse_ranking_event("kinch_strict").unwrap(), "kinch_strict");
+        assert!(matches!(
+            parse_ranking_event("not-an-event"),
+            Err(AppError::BadRequest(_))
+        ));
+    }
 }

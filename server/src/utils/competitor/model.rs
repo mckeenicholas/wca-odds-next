@@ -155,20 +155,6 @@ impl Competitor {
             halflife,
         )
     }
-
-    #[cfg(test)]
-    pub fn apply_weights(results: &[DatedCompetitionResult], halflife: f32) -> Vec<(i32, f32)> {
-        let decay_rate = std::f32::consts::LN_2 / halflife;
-        let total_results: usize = results.iter().map(|r| r.results.len()).sum();
-        let mut weighted = Vec::with_capacity(total_results);
-        for set in results {
-            let weight = (-decay_rate * set.days_since as f32).exp();
-            for &time in &set.results {
-                weighted.push((time, weight));
-            }
-        }
-        weighted
-    }
 }
 
 #[cfg(test)]
@@ -240,26 +226,5 @@ mod tests {
         assert!(!stats.shape.is_nan());
         assert!(!stats.delta.is_nan());
         assert!(!stats.delta_factor.is_nan());
-    }
-
-    #[test]
-    fn test_apply_weights_halflife() {
-        let results = vec![
-            DatedCompetitionResult {
-                days_since: 0,
-                results: vec![1000],
-            },
-            DatedCompetitionResult {
-                days_since: 60,
-                results: vec![2000],
-            },
-        ];
-        let weighted = Competitor::apply_weights(&results, 60.0);
-        assert_eq!(weighted.len(), 2);
-        assert_eq!(weighted[0].0, 1000);
-        assert!((weighted[0].1 - 1.0).abs() < 1e-4);
-        assert_eq!(weighted[1].0, 2000);
-        // At 1 halflife, weight should be exactly 0.5
-        assert!((weighted[1].1 - 0.5).abs() < 1e-4);
     }
 }

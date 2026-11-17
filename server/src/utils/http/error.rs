@@ -4,37 +4,16 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::json;
+use thiserror::Error;
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum AppError {
+    #[error("Bad request: {0}")]
     BadRequest(String),
-    Database(sqlx::Error),
+    #[error("Database error: {0}")]
+    Database(#[from] sqlx::Error),
+    #[error("Internal error: {0}")]
     Internal(String),
-}
-
-impl std::fmt::Display for AppError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::BadRequest(msg) => write!(f, "Bad request: {msg}"),
-            Self::Database(err) => write!(f, "Database error: {err}"),
-            Self::Internal(msg) => write!(f, "Internal error: {msg}"),
-        }
-    }
-}
-
-impl std::error::Error for AppError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Database(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
-impl From<sqlx::Error> for AppError {
-    fn from(inner: sqlx::Error) -> Self {
-        AppError::Database(inner)
-    }
 }
 
 impl IntoResponse for AppError {

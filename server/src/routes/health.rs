@@ -4,8 +4,8 @@ use sqlx::PgPool;
 
 #[derive(Serialize)]
 pub struct HealthResponse {
-    pub status: String,
-    pub database: String,
+    pub status: &'static str,
+    pub database: &'static str,
 }
 
 pub async fn health_check(State(pool): State<PgPool>) -> (StatusCode, axum::Json<HealthResponse>) {
@@ -13,8 +13,8 @@ pub async fn health_check(State(pool): State<PgPool>) -> (StatusCode, axum::Json
         Ok(_) => (
             StatusCode::OK,
             axum::Json(HealthResponse {
-                status: "healthy".to_string(),
-                database: "connected".to_string(),
+                status: "healthy",
+                database: "connected",
             }),
         ),
         Err(e) => {
@@ -22,8 +22,8 @@ pub async fn health_check(State(pool): State<PgPool>) -> (StatusCode, axum::Json
             (
                 StatusCode::SERVICE_UNAVAILABLE,
                 axum::Json(HealthResponse {
-                    status: "unhealthy".to_string(),
-                    database: "disconnected".to_string(),
+                    status: "unhealthy",
+                    database: "disconnected",
                 }),
             )
         }

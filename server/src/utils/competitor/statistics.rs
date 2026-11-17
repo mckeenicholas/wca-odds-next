@@ -4,21 +4,11 @@ use std::f32::consts::PI;
 const MAX_SKEW_LIMIT: f32 = 0.99527;
 
 /// Weighted statistics result with named fields for clarity.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct WeightedStats {
     pub mean: f32,
     pub variance: f32,
     pub stdev: f32,
-}
-
-impl Default for WeightedStats {
-    fn default() -> Self {
-        Self {
-            mean: 0.0,
-            variance: 0.0,
-            stdev: 0.0,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -29,16 +19,6 @@ pub struct SkewNormParams {
     pub omega: f32,
     /// Location parameter (xi) - controls the center
     pub xi: f32,
-}
-
-impl Default for SkewNormParams {
-    fn default() -> Self {
-        Self {
-            alpha: 0.0,
-            omega: 1.0,
-            xi: 0.0,
-        }
-    }
 }
 
 pub fn calc_weighted_stats(data: &[(i32, f32)]) -> WeightedStats {
@@ -104,12 +84,10 @@ pub fn fit_weighted_skewnorm(data: &[(i32, f32)]) -> SkewNormParams {
     };
 
     // Constants for skew normal approximation
-    let max_skew =
-        MAX_SKEW_LIMIT * ((4.0 - PI).sqrt() * (2.0 / PI).sqrt() * (1.0 - 2.0 / PI).powf(-1.5));
-    let bounded_skew = weighted_skewness.clamp(-max_skew, max_skew);
+    let bounded_skew = weighted_skewness.clamp(-MAX_SKEW_LIMIT, MAX_SKEW_LIMIT);
+    let abs_skew = bounded_skew.abs().powf(2.0 / 3.0);
 
-    let delta_term = (PI / 2.0) * bounded_skew.abs().powf(2.0 / 3.0)
-        / (bounded_skew.abs().powf(2.0 / 3.0) + ((4.0 - PI) / 2.0).powf(2.0 / 3.0));
+    let delta_term = (PI / 2.0) * abs_skew / (abs_skew + ((4.0 - PI) / 2.0).powf(2.0 / 3.0));
 
     let delta = bounded_skew.signum() * delta_term.sqrt().clamp(-MAX_SKEW_LIMIT, MAX_SKEW_LIMIT);
     let alpha = delta / (1.0 - delta.powi(2)).sqrt();

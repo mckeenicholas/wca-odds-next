@@ -4,7 +4,7 @@ use sqlx::PgPool;
 
 use crate::utils::{
     competitor::{HistoryContext, validate_request_constraints},
-    http::AppError,
+    http::{AppError, AppJson},
     simulation,
     types::{CompetitorHistoryStat, HistoryPoint, SimulationHistoryRequest},
 };
@@ -14,12 +14,13 @@ const NUM_SIMULATIONS: u32 = 10_000;
 
 pub async fn simulation_history_handler(
     State(pool): State<PgPool>,
-    Json(payload): Json<SimulationHistoryRequest>,
+    AppJson(payload): AppJson<SimulationHistoryRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     validate_request_constraints(
-        payload.competitor_ids.len(),
+        &payload.competitor_ids,
         payload.start_date,
         payload.end_date,
+        payload.half_life,
     )?;
 
     let fetch_start = HistoryContext::calculate_fetch_start(payload.start_date, HISTORY_STEPS);

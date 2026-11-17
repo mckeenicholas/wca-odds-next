@@ -1,14 +1,12 @@
-use axum::{
-    Json,
-    extract::{Query, State},
-    response::IntoResponse,
-};
+use axum::{Json, extract::State, response::IntoResponse};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool};
 
 use crate::utils::{
-    database::fetch_competitor_rank_info, http::AppError, wca::clean_and_validate_wca_id,
+    database::fetch_competitor_rank_info,
+    http::{AppError, AppJson, AppQuery},
+    wca::clean_and_validate_wca_id,
 };
 
 #[derive(Deserialize)]
@@ -60,7 +58,7 @@ async fn query_id(pool: &PgPool, term: &str) -> Result<Vec<Person>, sqlx::Error>
 
 pub async fn search_handler(
     State(pool): State<PgPool>,
-    query: Query<SearchQuery>,
+    AppQuery(query): AppQuery<SearchQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     let search_term = match &query.q {
         Some(q) if !q.trim().is_empty() => q.trim(),
@@ -89,7 +87,7 @@ pub struct PersonRankDetailsRequest {
 
 pub async fn person_rank_details(
     State(pool): State<PgPool>,
-    Json(payload): Json<PersonRankDetailsRequest>,
+    AppJson(payload): AppJson<PersonRankDetailsRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     let wca_id = payload.person_id;
 

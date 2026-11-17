@@ -1,19 +1,15 @@
-use axum::{
-    Json,
-    extract::{Query, State},
-    response::IntoResponse,
-};
+use axum::{Json, extract::State, response::IntoResponse};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool};
 
-use crate::utils::http::AppError;
+use crate::utils::http::{AppError, AppQuery};
 
 #[derive(Deserialize)]
 pub struct CountryOptionsQuery {
     pub include_regions: Option<bool>,
 }
 
-#[derive(Serialize, FromRow, Clone)]
+#[derive(Serialize, FromRow)]
 pub struct CountryResult {
     pub id: String,
     pub iso2: String,
@@ -34,7 +30,7 @@ const CONTINENTS: &[(&str, &str, &str)] = &[
 
 pub async fn country_list_handler(
     State(pool): State<PgPool>,
-    query: Query<CountryOptionsQuery>,
+    AppQuery(query): AppQuery<CountryOptionsQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     let countries = sqlx::query_as::<_, CountryResult>(
         r"
