@@ -33,7 +33,7 @@ function RootComponent() {
   initTheme();
 
   const location = useLocation();
-  const versionNum = "1.4.0";
+  const versionNum = APP_VERSION;
 
   return (
     <QueryClientProvider client={queryClient}>

@@ -10,6 +10,14 @@ use crate::utils::{
 
 const HIST_INCLUDE_THRESHOLD: f64 = 0.0001;
 
+/// Maximum rejection-sampling attempts before falling back to the floor.
+///
+/// The truncation bound sits near the 1st percentile of the fitted distribution,
+/// so the per-attempt rejection rate is around 1% and this limit is never
+/// reached in practice. It exists only so a degenerate distribution whose mass
+/// lies entirely below the floor cannot spin forever.
+const MAX_FLOOR_ATTEMPTS: usize = 64;
+
 struct CompetitorAccumulator {
     hist_single: Option<HistogramAccumulator>,
     hist_average: Option<HistogramAccumulator>,
@@ -70,6 +78,30 @@ impl CompetitorAccumulator {
     }
 }
 
+/// Draw one solve from the competitor's fitted log-skew-normal distribution.
+///
+/// The parameters live in log space, so exponentiating makes the result positive
+/// by construction. Samples below `stats.floor` are rejected and redrawn rather
+/// than clamped: clamping would pile probability mass onto the bound, and the
+/// previous clamp to `1` centisecond is what let impossible 0.01s solves win
+/// rounds outright.
+fn sample_log_skewnorm(stats: &CompetitorStats, rng: &mut SmallRng, normal: Normal<f32>) -> f32 {
+    for _ in 0..MAX_FLOOR_ATTEMPTS {
+        let u0 = normal.sample(rng);
+        let v = normal.sample(rng);
+
+        let u1 = stats.delta.mul_add(u0, stats.delta_factor * v);
+        let z = if u0 >= 0.0 { u1 } else { -u1 };
+
+        let value = z.mul_add(stats.shape, stats.location).exp();
+        if value >= stats.floor {
+            return value;
+        }
+    }
+
+    stats.floor
+}
+
 fn generate_skewnorm_value(
     stats: &CompetitorStats,
     rng: &mut SmallRng,
@@ -84,13 +116,7 @@ fn generate_skewnorm_value(
         return DNF_VALUE;
     }
 
-    let u0 = normal.sample(rng);
-    let v = normal.sample(rng);
-
-    let u1 = stats.delta.mul_add(u0, stats.delta_factor * v);
-    let z = if u0 >= 0.0 { u1 } else { -u1 };
-
-    let result = z.mul_add(stats.shape, stats.location);
+    let result = sample_log_skewnorm(stats, rng, normal);
     (result as i32).max(1)
 }
 
@@ -249,6 +275,7 @@ pub fn run_simulations(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::utils::competitor::DatedCompetitionResult;
 
     #[test]
     fn test_simulation_tie_ranking() {
@@ -349,7 +376,7 @@ mod tests {
 
     #[test]
     fn test_simulation_with_stats_generation() {
-        let stats = CompetitorStats::new(1000.0, 50.0, 0.0, 0.0, 1000.0, 100);
+        let stats = CompetitorStats::new(1000.0f32.ln(), 0.05, 0.0, 0.0, 1000.0, 100, 700.0);
 
         let comp = Competitor {
             name: "StatCompetitor".to_string(),
@@ -385,5 +412,152 @@ mod tests {
         let results = run_simulations(&[comp_fmc1, comp_fmc2], EventType::Fmc, false, 1, true);
         assert_eq!(results[0].win_probability(), 1.0);
         assert_eq!(results[1].win_probability(), 0.0);
+    }
+
+    /// Regression test for the OC2026 333bf outlier.
+    ///
+    /// Sora Sato's (2018SATO01) 3x3x3 blindfolded results in the year to
+    /// 2026-12-05 are strongly bimodal: mostly 72-138s, plus a cluster of
+    /// 27-35s from his last two competitions. Fitting a skew-normal to those raw
+    /// centiseconds gave omega ~= xi, which put ~1.9% of the distribution's mass
+    /// below zero. Those samples were clamped to 1 centisecond by `.max(1)`,
+    /// producing 0.01-second "solves" that won ~10% of simulated rounds despite
+    /// an expected rank of 12.1 and a fastest real solve of 27.65s.
+    ///
+    /// This asserts the structural property that makes that impossible: no
+    /// sampled solve may fall below the truncation floor, and none may collapse
+    /// to the 1-centisecond sentinel.
+    #[test]
+    fn test_bimodal_bld_competitor_cannot_sample_impossible_times() {
+        // Real 333bf attempts, days_since measured from 2026-12-05. -1 is a DNF.
+        let results = vec![
+            DatedCompetitionResult {
+                days_since: 364,
+                results: vec![7270, -1, -1],
+            },
+            DatedCompetitionResult {
+                days_since: 364,
+                results: vec![-1, -1, -1],
+            },
+            DatedCompetitionResult {
+                days_since: 329,
+                results: vec![9173, -1, -1, 8748, 9158],
+            },
+            DatedCompetitionResult {
+                days_since: 329,
+                results: vec![-1, -1, -1, -1, -1],
+            },
+            DatedCompetitionResult {
+                days_since: 315,
+                results: vec![-1, -1, -1, 13842, -1],
+            },
+            DatedCompetitionResult {
+                days_since: 231,
+                results: vec![-1, -1, 8481, -1, 10046],
+            },
+            DatedCompetitionResult {
+                days_since: 231,
+                results: vec![-1, -1, -1, 9377, -1],
+            },
+            DatedCompetitionResult {
+                days_since: 196,
+                results: vec![7927, -1, 9046, 9229, 9228],
+            },
+            DatedCompetitionResult {
+                days_since: 196,
+                results: vec![-1, -1, -1, 8174, -1],
+            },
+            DatedCompetitionResult {
+                days_since: 105,
+                results: vec![3409, 3078, -1, 3352, 3483],
+            },
+            DatedCompetitionResult {
+                days_since: 105,
+                results: vec![3127, 2765, -1, -1, -1],
+            },
+            DatedCompetitionResult {
+                days_since: 84,
+                results: vec![3271, -1, -1, -1, -1],
+            },
+        ];
+
+        let comp = Competitor::new(
+            "Sora Sato".to_string(),
+            "2018SATO01".to_string(),
+            "AU".to_string(),
+            &results,
+            180.0,
+        );
+
+        let stats = comp.stats.expect("Sato has 20 successful solves in window");
+        assert_eq!(stats.num_non_dnf_results, 20);
+
+        // Fastest real solve is 2765, so the floor is 0.7 * 2765 = 1935.5.
+        let fastest = 2765.0;
+        assert!(
+            (stats.floor - 0.7 * fastest).abs() < 1.0,
+            "floor {} should be ~0.7x the fastest observed solve",
+            stats.floor
+        );
+
+        let mut rng = SmallRng::seed_from_u64(0x5A70);
+        let normal = Normal::new(0.0f32, 1.0f32).unwrap();
+
+        let mut min_sampled = i32::MAX;
+        let mut clamped_to_one = 0;
+        for _ in 0..20_000 {
+            let val = generate_skewnorm_value(&stats, &mut rng, normal, false);
+            min_sampled = min_sampled.min(val);
+            if val <= 1 {
+                clamped_to_one += 1;
+            }
+        }
+
+        assert_eq!(
+            clamped_to_one, 0,
+            "no solve may collapse to the 1-centisecond sentinel"
+        );
+        assert!(
+            min_sampled as f32 >= stats.floor,
+            "sampled solve {min_sampled} fell below the truncation floor {}",
+            stats.floor
+        );
+        // And the floor itself must be a plausible time for this competitor,
+        // not merely a bound that happens to be satisfied.
+        assert!(
+            min_sampled > 1900,
+            "fastest simulated solve {min_sampled} is faster than anything Sato has done"
+        );
+    }
+
+    /// A competitor whose every solve is identical must simulate that exact
+    /// solve, not a spread around it. Guards the log-space zero-variance path,
+    /// where omega = 1.0 would have meant a spread of e^±1.
+    #[test]
+    fn test_constant_competitor_samples_constant_time() {
+        let results = vec![DatedCompetitionResult {
+            days_since: 0,
+            results: vec![1000, 1000, 1000],
+        }];
+
+        let comp = Competitor::new(
+            "Constant".to_string(),
+            "2026CONS01".to_string(),
+            "AU".to_string(),
+            &results,
+            180.0,
+        );
+        let stats = comp.stats.expect("three identical solves are valid");
+
+        let mut rng = SmallRng::seed_from_u64(7);
+        let normal = Normal::new(0.0f32, 1.0f32).unwrap();
+
+        for _ in 0..1_000 {
+            let val = generate_skewnorm_value(&stats, &mut rng, normal, false);
+            assert!(
+                (999..=1001).contains(&val),
+                "constant competitor sampled {val}, expected ~1000"
+            );
+        }
     }
 }

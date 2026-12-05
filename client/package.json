@@ -1,5 +1,6 @@
 {
   "name": "tanstack-router-file-based",
+  "version": "1.5.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,35 +13,35 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@cubing/icons": "^3.0.5",
+    "@cubing/icons": "^3.1.0",
     "@kobalte/core": "^0.13.14",
     "@tailwindcss/vite": "^4.3.5",
-    "@tanstack/router-plugin": "^1.169.0",
-    "@tanstack/solid-query": "^5.108.0",
-    "@tanstack/solid-router": "^1.170.43",
-    "@tanstack/solid-router-devtools": "^1.167.3",
-    "@tanstack/solid-virtual": "^3.13.53",
+    "@tanstack/router-plugin": "^1.170.1",
+    "@tanstack/solid-query": "^5.108.5",
+    "@tanstack/solid-router": "^1.170.44",
+    "@tanstack/solid-router-devtools": "^1.167.5",
+    "@tanstack/solid-virtual": "^3.13.59",
     "@unovis/solid": "^1.8.1",
     "@unovis/ts": "^1.8.1",
     "class-variance-authority": "^0.7.1",
-    "cn": "^0.3.3",
+    "cn": "^0.5.2",
     "flag-icons": "^7.6.0",
-    "lucide-solid": "^1.74.0",
+    "lucide-solid": "^1.88.0",
     "solid-js": "^1.9.19",
     "tailwindcss": "^4.3.5",
     "tailwindcss-animate": "^1.0.7"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.4",
+    "@types/bun": "^1.4.5",
     "@wca/helpers": "^2.0.0",
-    "eslint": "^10.15.0",
-    "eslint-plugin-solid": "^0.18.1",
-    "oxfmt": "^0.79.0",
-    "oxlint": "^1.94.0",
-    "oxlint-tsgolint": "^7.0.2007",
+    "eslint": "^10.16.0",
+    "eslint-plugin-solid": "^0.20.1",
+    "oxfmt": "^0.81.0",
+    "oxlint": "^1.96.0",
+    "oxlint-tsgolint": "^7.0.2009",
     "solid-devtools": "^0.34.5",
     "typescript": "^7.0.2",
-    "vite": "^8.3.8",
-    "vite-plugin-solid": "^2.11.16"
+    "vite": "^8.4.1",
+    "vite-plugin-solid": "^2.11.17"
   }
 }

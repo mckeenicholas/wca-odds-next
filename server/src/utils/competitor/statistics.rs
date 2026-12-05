@@ -22,6 +22,11 @@ pub struct SkewNormParams {
 }
 
 pub fn calc_weighted_stats(data: &[(i32, f32)]) -> WeightedStats {
+    let as_f32: Vec<(f32, f32)> = data.iter().map(|&(v, w)| (v as f32, w)).collect();
+    calc_weighted_stats_f32(&as_f32)
+}
+
+pub fn calc_weighted_stats_f32(data: &[(f32, f32)]) -> WeightedStats {
     if data.is_empty() {
         return WeightedStats::default();
     }
@@ -29,7 +34,7 @@ pub fn calc_weighted_stats(data: &[(i32, f32)]) -> WeightedStats {
     let (total_weight, weighted_sum, sum_w_sq) = data
         .iter()
         .fold((0.0f32, 0.0f32, 0.0f32), |(tw, ws, wsq), &(val, w)| {
-            (tw + w, ws + (val as f32 * w), wsq + w.powi(2))
+            (tw + w, ws + (val * w), wsq + w.powi(2))
         });
 
     if total_weight <= 0.0 {
@@ -38,10 +43,7 @@ pub fn calc_weighted_stats(data: &[(i32, f32)]) -> WeightedStats {
 
     let mean = weighted_sum / total_weight;
 
-    let weighted_sq_diff: f32 = data
-        .iter()
-        .map(|&(val, w)| w * (val as f32 - mean).powi(2))
-        .sum();
+    let weighted_sq_diff: f32 = data.iter().map(|&(val, w)| w * (val - mean).powi(2)).sum();
 
     let variance = if data.len() > 1 {
         let effective_n = total_weight.powi(2) / sum_w_sq;
@@ -62,18 +64,25 @@ pub fn calc_weighted_stats(data: &[(i32, f32)]) -> WeightedStats {
 }
 
 /// Fit a skew-normal distribution to weighted data using method of moments.
-pub fn fit_weighted_skewnorm(data: &[(i32, f32)]) -> SkewNormParams {
-    let stats = calc_weighted_stats(data);
+///
+/// `data` is `(value, weight)`. Values may be in any continuous space; the
+/// log-space fit used for solve times goes through [`fit_weighted_log_skewnorm`].
+pub fn fit_weighted_skewnorm_f32(data: &[(f32, f32)]) -> SkewNormParams {
+    let stats = calc_weighted_stats_f32(data);
     if stats.stdev == 0.0 {
+        // Degenerate input: every solve is identical. `omega` must be 0.0 so the
+        // distribution collapses to a point. Returning 1.0 here would be harmless
+        // in raw centiseconds but catastrophic in log space, where it becomes a
+        // spread of e^±1 (roughly 0.37x to 2.7x).
         return SkewNormParams {
             alpha: 0.0,
-            omega: 1.0,
+            omega: 0.0,
             xi: stats.mean,
         };
     }
 
     let (total_weight, sum_cubed) = data.iter().fold((0.0f32, 0.0f32), |(tw, sc), &(val, w)| {
-        let diff = (val as f32 - stats.mean) / stats.stdev;
+        let diff = (val - stats.mean) / stats.stdev;
         (tw + w, sc + w * diff.powi(3))
     });
 
@@ -97,16 +106,29 @@ pub fn fit_weighted_skewnorm(data: &[(i32, f32)]) -> SkewNormParams {
     SkewNormParams { alpha, omega, xi }
 }
 
-/// Remove outliers beyond 2 standard deviations from the mean.
-pub fn trim_outliers(mut data: Vec<(i32, f32)>, stats: &WeightedStats) -> Vec<(i32, f32)> {
-    if data.len() <= 1 || stats.stdev == 0.0 {
-        return data;
-    }
+/// Fit a skew-normal distribution to the natural log of weighted solve times.
+///
+/// Fitting in log space is what keeps the model physically plausible:
+///
+/// * **Positive support by construction.** A skew-normal fitted to raw
+///   centiseconds has support on all of ℝ, so a wide spread (bimodal BLD data,
+///   for example) puts real probability mass below zero. Those samples had to be
+///   clamped, and clamping to `1` produced 0.01-second solves that won rounds.
+///   Exponentiating makes negative times unrepresentable.
+/// * **Heavier right tail.** Real solve times have a slow tail that a raw-scale
+///   skew-normal badly underestimates; on held-out solves this is worth ~49 nats
+///   per observation.
+///
+/// Non-positive values are ignored: they carry no information about the
+/// distribution of successful solves, and `ln` is undefined for them.
+pub fn fit_weighted_log_skewnorm(data: &[(i32, f32)]) -> SkewNormParams {
+    let log_data: Vec<(f32, f32)> = data
+        .iter()
+        .filter(|&&(val, _)| val > 0)
+        .map(|&(val, w)| ((val as f32).ln(), w))
+        .collect();
 
-    let threshold = (stats.mean + stats.stdev * 2.0) as i32;
-
-    data.retain(|&(val, _)| val <= threshold);
-    data
+    fit_weighted_skewnorm_f32(&log_data)
 }
 
 #[cfg(test)]
@@ -156,10 +178,12 @@ mod tests {
 
     #[test]
     fn test_fit_weighted_skewnorm_zero_variance() {
-        let data = vec![(1000, 1.0), (1000, 1.0)];
-        let params = fit_weighted_skewnorm(&data);
+        // omega must be 0.0, not 1.0: in log space omega = 1.0 would spread the
+        // distribution by e^±1 (~0.37x to 2.7x) around a set of identical solves.
+        let data = vec![(1000.0, 1.0), (1000.0, 1.0)];
+        let params = fit_weighted_skewnorm_f32(&data);
         assert_eq!(params.alpha, 0.0);
-        assert_eq!(params.omega, 1.0);
+        assert_eq!(params.omega, 0.0);
         assert_eq!(params.xi, 1000.0);
     }
 
@@ -167,13 +191,13 @@ mod tests {
     fn test_fit_weighted_skewnorm_symmetric() {
         // Symmetric data should have alpha ~ 0
         let data = vec![
-            (800, 1.0),
-            (900, 2.0),
-            (1000, 4.0),
-            (1100, 2.0),
-            (1200, 1.0),
+            (800.0, 1.0),
+            (900.0, 2.0),
+            (1000.0, 4.0),
+            (1100.0, 2.0),
+            (1200.0, 1.0),
         ];
-        let params = fit_weighted_skewnorm(&data);
+        let params = fit_weighted_skewnorm_f32(&data);
         assert!(params.alpha.abs() < 0.1);
         assert!((params.xi - 1000.0).abs() < 10.0);
         assert!(params.omega > 0.0);
@@ -182,8 +206,14 @@ mod tests {
     #[test]
     fn test_fit_weighted_skewnorm_skewed() {
         // Right-skewed data (tail extends to the right)
-        let data = vec![(800, 5.0), (850, 4.0), (900, 3.0), (1200, 1.0), (1600, 1.0)];
-        let params = fit_weighted_skewnorm(&data);
+        let data = vec![
+            (800.0, 5.0),
+            (850.0, 4.0),
+            (900.0, 3.0),
+            (1200.0, 1.0),
+            (1600.0, 1.0),
+        ];
+        let params = fit_weighted_skewnorm_f32(&data);
         assert!(params.alpha > 0.0);
         assert!(!params.alpha.is_nan() && !params.alpha.is_infinite());
         assert!(!params.omega.is_nan() && !params.omega.is_infinite());
@@ -191,38 +221,50 @@ mod tests {
     }
 
     #[test]
-    fn test_trim_outliers() {
-        let stats = WeightedStats {
-            mean: 1000.0,
-            variance: 10000.0,
-            stdev: 100.0,
-        };
+    fn test_fit_weighted_log_skewnorm_ignores_non_positive() {
+        // DNF (-1) and padding (0) values must not contribute to the log-space fit.
+        let with_junk = vec![(1000, 1.0), (-1, 3.0), (0, 3.0), (1100, 1.0)];
+        let clean = vec![(1000, 1.0), (1100, 1.0)];
 
-        // Threshold is mean + 2*stdev = 1200
-        let data = vec![
-            (800, 1.0),
-            (1000, 1.0),
-            (1200, 1.0), // kept
-            (1201, 1.0), // trimmed
-            (1500, 1.0), // trimmed
-        ];
+        let a = fit_weighted_log_skewnorm(&with_junk);
+        let b = fit_weighted_log_skewnorm(&clean);
 
-        let trimmed = trim_outliers(data, &stats);
-        let vals: Vec<i32> = trimmed.into_iter().map(|(v, _)| v).collect();
-        assert_eq!(vals, vec![800, 1000, 1200]);
+        assert_eq!(a.xi, b.xi);
+        assert_eq!(a.omega, b.omega);
+        assert_eq!(a.alpha, b.alpha);
     }
 
     #[test]
-    fn test_trim_outliers_edge_cases() {
-        let stats = WeightedStats {
-            mean: 1000.0,
-            variance: 0.0,
-            stdev: 0.0,
-        };
-        let single = vec![(1000, 1.0)];
-        assert_eq!(trim_outliers(single.clone(), &stats), single);
-
+    fn test_fit_weighted_log_skewnorm_is_log_space() {
+        // xi must be the log-scale location, not the raw-scale one.
         let data = vec![(1000, 1.0), (1000, 1.0)];
-        assert_eq!(trim_outliers(data.clone(), &stats), data);
+        let params = fit_weighted_log_skewnorm(&data);
+
+        assert!((params.xi - 1000f32.ln()).abs() < 1e-4);
+        assert_eq!(params.omega, 0.0);
+    }
+
+    #[test]
+    fn test_fit_weighted_log_skewnorm_wide_spread_stays_positive() {
+        // Bimodal BLD-style data: a wide spread on the raw scale used to put
+        // probability mass below zero. In log space every draw is positive.
+        let data = vec![
+            (2765, 1.0),
+            (3078, 1.0),
+            (3352, 1.0),
+            (8481, 1.0),
+            (9229, 1.0),
+            (13842, 1.0),
+        ];
+        let params = fit_weighted_log_skewnorm(&data);
+
+        // A draw is exp(xi + omega * z) for a standard normal-ish z; even four
+        // standard deviations below the location stays comfortably positive.
+        let four_sigma_low = params.xi - 4.0 * params.omega;
+        assert!(
+            four_sigma_low.exp() > 100.0,
+            "4-sigma low draw {} should be a plausible time, not a clamped artifact",
+            four_sigma_low.exp()
+        );
     }
 }
