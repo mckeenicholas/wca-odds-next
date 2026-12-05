@@ -14,6 +14,14 @@ pub struct CompetitorRow {
     pub value: i32,
 }
 
+/// Database row for competitor names and countries.
+#[derive(Debug, FromRow)]
+pub struct CompetitorNameRow {
+    pub person_id: String,
+    pub name: String,
+    pub country_iso2: String,
+}
+
 pub async fn fetch_competitor_results(
     pool: &PgPool,
     competitor_ids: &[String],
@@ -41,8 +49,8 @@ pub async fn fetch_competitor_results(
 pub async fn fetch_competitor_names(
     pool: &PgPool,
     competitor_ids: &[String],
-) -> Result<Vec<(String, String, String)>, sqlx::Error> {
-    sqlx::query_as::<_, (String, String, String)>(
+) -> Result<Vec<CompetitorNameRow>, sqlx::Error> {
+    sqlx::query_as::<_, CompetitorNameRow>(
         r"
         SELECT p.person_id, p.name, COALESCE(c.iso2, '') AS country_iso2
         FROM persons p
@@ -76,7 +84,7 @@ pub fn convert_to_dated_results(
     grouped: HashMap<String, HashMap<NaiveDate, Vec<i32>>>,
     ref_date: NaiveDate,
 ) -> HashMap<String, Vec<DatedCompetitionResult>> {
-    let raw_data: HashMap<String, Vec<DatedCompetitionResult>> = grouped
+    grouped
         .into_iter()
         .map(|(name, dates)| {
             let results = dates
@@ -91,9 +99,7 @@ pub fn convert_to_dated_results(
                 .collect();
             (name, results)
         })
-        .collect();
-
-    raw_data
+        .collect()
 }
 
 /// Database row for ranking snapshots.

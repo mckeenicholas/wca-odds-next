@@ -88,78 +88,73 @@ fn generate_skewnorm_value(
     let v = normal.sample(rng);
 
     let u1 = stats.delta.mul_add(u0, stats.delta_factor * v);
-    let z = u1.copysign(u0);
+    let z = if u0 >= 0.0 { u1 } else { -u1 };
 
     let result = z.mul_add(stats.shape, stats.location);
     (result as i32).max(1)
 }
 
 #[derive(Clone, Copy)]
+struct RoundSettings {
+    event_type: EventType,
+    num_solves: usize,
+    is_fmc: bool,
+    include_dnf: bool,
+}
+
+#[derive(Clone, Copy)]
 struct PreparedCompetitor {
     stats: Option<CompetitorStats>,
     manual_results: [i32; 5],
-    has_manual_results: bool,
 }
 
 impl PreparedCompetitor {
     pub fn from_competitor(c: &Competitor) -> Self {
         let mut manual_results = [0; 5];
-        let mut has_manual_results = false;
 
         for (slot, &res) in manual_results.iter_mut().zip(&c.entered_results) {
             if res != 0 {
                 *slot = if res < 0 { DNF_VALUE } else { res };
-                has_manual_results = true;
             }
         }
 
         Self {
             stats: c.stats,
             manual_results,
-            has_manual_results,
         }
     }
 }
 
 fn simulate_round(
     competitor: &PreparedCompetitor,
-    event_type: EventType,
+    settings: RoundSettings,
     rng: &mut SmallRng,
     normal: Normal<f32>,
-    include_dnf: bool,
     acc: &mut CompetitorAccumulator,
-    record_histograms: bool,
 ) -> (i32, i32) {
-    let count = event_type.num_solves();
     let mut solves = [DNF_VALUE; 5];
-    let is_fmc = event_type.is_fmc();
 
-    if competitor.has_manual_results {
-        for (i, solve_slot) in solves.iter_mut().take(count).enumerate() {
-            let manual_time = competitor.manual_results[i];
-            if manual_time != 0 {
-                *solve_slot = manual_time;
-            } else if let Some(stats) = &competitor.stats {
-                let val = generate_skewnorm_value(stats, rng, normal, include_dnf);
-                let solve = if is_fmc { val * 100 } else { val };
-                *solve_slot = solve;
-                if record_histograms && val < DNF_VALUE {
-                    acc.record_single(solve, is_fmc);
-                }
-            }
+    for (i, solve_slot) in solves.iter_mut().take(settings.num_solves).enumerate() {
+        let manual_time = competitor.manual_results[i];
+        if manual_time != 0 {
+            *solve_slot = manual_time;
+            continue;
         }
-    } else if let Some(stats) = &competitor.stats {
-        for solve_slot in solves.iter_mut().take(count) {
-            let val = generate_skewnorm_value(stats, rng, normal, include_dnf);
-            let solve = if is_fmc { val * 100 } else { val };
-            *solve_slot = solve;
-            if record_histograms && val < DNF_VALUE {
-                acc.record_single(solve, is_fmc);
-            }
+
+        let Some(stats) = &competitor.stats else {
+            continue;
+        };
+
+        let val = generate_skewnorm_value(stats, rng, normal, settings.include_dnf);
+        let solve = if settings.is_fmc { val * 100 } else { val };
+        *solve_slot = solve;
+
+        if val < DNF_VALUE {
+            acc.record_single(solve, settings.is_fmc);
         }
     }
 
-    calculate_average(&solves, event_type)
+    calculate_average(&solves, settings.event_type)
 }
 
 /// Encapsulates a competitor's round result (average and best single) bit-packed into a `u64`.
@@ -176,7 +171,7 @@ struct CompetitorScore(u64);
 impl CompetitorScore {
     #[inline(always)]
     fn new(average: i32, best: i32) -> Self {
-        Self(((average as u64) << 32) | (best.cast_unsigned() as u64))
+        Self((u64::from(average.cast_unsigned()) << 32) | u64::from(best.cast_unsigned()))
     }
 }
 
@@ -196,7 +191,12 @@ pub fn run_simulations(
     let num_competitors = competitors.len();
     let mut rng = SmallRng::from_rng(&mut rand::rng());
     let normal = Normal::new(0.0f32, 1.0f32).expect("Failed to init normal dist");
-    let is_fmc = event_type.is_fmc();
+    let settings = RoundSettings {
+        event_type,
+        num_solves: event_type.num_solves(),
+        is_fmc: event_type.is_fmc(),
+        include_dnf,
+    };
 
     let prepared: Vec<PreparedCompetitor> = competitors
         .iter()
@@ -212,18 +212,10 @@ pub fn run_simulations(
         round_results.clear();
 
         for (idx, (comp, acc)) in prepared.iter().zip(&mut accumulators).enumerate() {
-            let (avg, best) = simulate_round(
-                comp,
-                event_type,
-                &mut rng,
-                normal,
-                include_dnf,
-                acc,
-                record_histograms,
-            );
+            let (avg, best) = simulate_round(comp, settings, &mut rng, normal, acc);
 
-            if record_histograms && avg != DNF_VALUE {
-                acc.record_average(avg, is_fmc);
+            if avg != DNF_VALUE {
+                acc.record_average(avg, settings.is_fmc);
             }
 
             round_results.push(RoundEntry {

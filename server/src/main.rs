@@ -1,4 +1,4 @@
-use std::{env, time::Duration};
+use std::{env, str::FromStr, time::Duration};
 
 use axum::{
     Router,
@@ -7,7 +7,7 @@ use axum::{
     routing::{get, post},
 };
 use moka::future::Cache;
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tower_governor::{GovernorLayer, governor::GovernorConfigBuilder};
 use tower_http::cors::CorsLayer;
 use utils::http::{ForwardedIpExtractor, ResponseCache, caching_middleware};
@@ -27,35 +27,84 @@ const ALLOWED_ORIGINS: &[&str] = &[
     "https://odds.nmckee.org",
 ];
 
+struct Config {
+    database: PgConnectOptions,
+    host: String,
+    port: u16,
+    max_connections: u32,
+    enable_cache: bool,
+    enable_rate_limiting: bool,
+}
+
+impl Config {
+    fn from_env() -> Self {
+        let postgres_host = env_string("POSTGRES_HOST", "localhost");
+        let postgres_port: u16 = env_parse("POSTGRES_PORT", 5432);
+        let user = env_required("POSTGRES_USER");
+        let pass = env_required("POSTGRES_PASSWORD");
+        let db_name = env_required("POSTGRES_DB");
+
+        let database = PgConnectOptions::new()
+            .host(&postgres_host)
+            .port(postgres_port)
+            .username(&user)
+            .password(&pass)
+            .database(&db_name)
+            .application_name("wca-odds-server");
+
+        Self {
+            database,
+            host: env_string("HOST", "0.0.0.0"),
+            port: env_parse("PORT", 3000),
+            max_connections: env_parse("DATABASE_MAX_CONNECTIONS", 10),
+            enable_cache: env_flag("ENABLE_CACHE", true),
+            enable_rate_limiting: env_flag("ENABLE_RATE_LIMIT", true),
+        }
+    }
+}
+
+fn env_string(key: &str, default: &str) -> String {
+    env::var(key).unwrap_or_else(|_| default.to_string())
+}
+
+fn env_required(key: &str) -> String {
+    env::var(key).unwrap_or_else(|_| panic!("{key} must be set"))
+}
+
+fn env_parse<T: FromStr>(key: &str, default: T) -> T {
+    match env::var(key) {
+        Ok(value) => value
+            .parse()
+            .unwrap_or_else(|_| panic!("{key} must be a valid value")),
+        Err(_) => default,
+    }
+}
+
+fn env_flag(key: &str, default: bool) -> bool {
+    match env::var(key) {
+        Ok(value) => match value.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" | "yes" | "on" => true,
+            "false" | "0" | "no" | "off" => false,
+            _ => default,
+        },
+        Err(_) => default,
+    }
+}
+
 #[tokio::main]
 async fn main() {
-    let host = env::var("POSTGRES_HOST").unwrap_or_else(|_| "localhost".to_string());
-    let port = env::var("POSTGRES_PORT").unwrap_or_else(|_| "5432".to_string());
-    let user = env::var("POSTGRES_USER").expect("POSTGRES_USER must be set");
-    let pass = env::var("POSTGRES_PASSWORD").expect("POSTGRES_PASSWORD must be set");
-    let db_name = env::var("POSTGRES_DB").expect("POSTGRES_DB must be set");
-    let port_num: u16 = env::var("PORT")
-        .map(|v| v.parse::<u16>().expect("Invalid port number"))
-        .unwrap_or(3000);
-    let max_connections: u32 = env::var("DATABASE_MAX_CONNECTIONS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(10);
-
-    let enable_cache = env::var("ENABLE_CACHE")
-        .map(|val| val.to_lowercase() != "false")
-        .unwrap_or(true);
-    let enable_rate_limiting = env::var("ENABLE_RATE_LIMIT")
-        .map(|val| val.to_lowercase() != "false")
-        .unwrap_or(true);
-
-    let encoded_user = urlencoding::encode(&user);
-    let encoded_pass = urlencoding::encode(&pass);
-    let database_url = format!("postgres://{encoded_user}:{encoded_pass}@{host}:{port}/{db_name}");
+    let Config {
+        database,
+        host,
+        port,
+        max_connections,
+        enable_cache,
+        enable_rate_limiting,
+    } = Config::from_env();
 
     let pool = PgPoolOptions::new()
         .max_connections(max_connections)
-        .connect(&database_url)
+        .connect_with(database)
         .await
         .expect("Failed to connect to Postgres");
 
@@ -123,8 +172,7 @@ async fn main() {
 
     let app = app.layer(middleware::from_fn(timer_middleware)).layer(cors);
 
-    let host_addr = env::var("HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
-    let addr = format!("{host_addr}:{port_num}");
+    let addr = format!("{host}:{port}");
     println!("Server running on {addr}");
     let listener = tokio::net::TcpListener::bind(addr)
         .await

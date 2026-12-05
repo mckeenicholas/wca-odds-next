@@ -96,7 +96,7 @@ impl<'a> HistogramChartBuilder<'a> {
                 }
                 ChartPoint {
                     name: chunk[0].name.clone(),
-                    values: sums.into_iter().map(|s| s / chunk.len() as f64).collect(),
+                    values: sums,
                 }
             })
             .collect()
@@ -266,6 +266,11 @@ mod tests {
         // Resulting points should be ~405 / 2 = 203.
         assert!(chart.data.len() <= 256);
         assert!(!chart.data.is_empty());
+
+        // Merging bins must preserve total probability mass. Both recorded
+        // buckets contribute 0.1 each (1 of 10 samples).
+        let total: f64 = chart.data.iter().map(|point| point.values[0]).sum();
+        assert!((total - 0.2).abs() < 1e-9);
     }
 
     #[test]

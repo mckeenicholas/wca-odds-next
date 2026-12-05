@@ -73,11 +73,7 @@ impl HistogramAccumulator {
 
     #[inline(always)]
     pub fn record(&mut self, key: i32) {
-        if let Some(count) = self.counts.get_mut(&key) {
-            *count += 1;
-        } else {
-            self.counts.insert(key, 1);
-        }
+        *self.counts.entry(key).or_insert(0) += 1;
     }
 
     pub fn into_histogram_data(
